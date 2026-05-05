@@ -1,0 +1,103 @@
+# =============================================================================
+# DOCKER COMPOSE — Kafka Learning Lab
+# =============================================================================
+#
+# Services:
+#   kafka      → Kafka broker (KRaft mode, no ZooKeeper)
+#   kafka-ui   → Web dashboard to browse topics, messages, consumer lag
+#
+# Two listeners on the Kafka broker:
+#   PLAINTEXT  (kafka:9092)     → inside Docker network (used by Kafka UI)
+#   EXTERNAL   (localhost:9094) → from your host machine (used by Spring Boot)
+#
+# This solves the classic Docker networking problem:
+#   'kafka' is only a valid hostname INSIDE Docker's network.
+#   Your Spring Boot app on the host uses 'localhost:9094' instead.
+
+services:
+
+  # ===========================================================================
+  # KAFKA BROKER (KRaft Mode — no ZooKeeper)
+  # ===========================================================================
+  #
+  # KRaft = Kafka Raft: Kafka's built-in consensus mechanism (since 3.3+).
+  # Kafka now manages its own metadata without a separate ZooKeeper process.
+  #
+  # Image: apache/kafka — the official Apache Software Foundation image.
+  #
+  kafka:
+    image: apache/kafka:latest
+    container_name: kafka-learning-lab
+    ports:
+      - "9094:9094"   # EXTERNAL listener — accessible from the host machine
+    environment:
+      # --- Node identity ---
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+
+      # --- Listeners ---
+      # PLAINTEXT  → internal Docker network (Kafka UI → Kafka)
+      # CONTROLLER → internal Raft metadata communication
+      # EXTERNAL   → host machine (Spring Boot → Kafka)
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      # --- KRaft cluster quorum ---
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+
+      # --- Cluster ID (required for KRaft initialization) ---
+      # Must be a valid base64-encoded UUID. Fixed value = reproducible volume.
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+
+      # --- Replication (single-broker dev setup) ---
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+
+      # --- Log retention (1 hour for dev — default is 7 days) ---
+      KAFKA_LOG_RETENTION_HOURS: 1
+
+      # --- Auto-create topics ---
+      # Allows Kafka to create topics on first produce.
+      # Spring Boot also creates them explicitly via KafkaTopicConfig.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # ===========================================================================
+  # KAFKA UI — Visual Dashboard
+  # ===========================================================================
+  #
+  # Access at: http://localhost:8085
+  #   - Browse topics, messages, and partitions in real-time
+  #   - Monitor consumer group lag
+  #   - Create and inspect topics
+  #
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    ports:
+      - "8085:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: "kafka-learning-lab"
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: "kafka:9092"
+      DYNAMIC_CONFIG_ENABLED: "true"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+volumes:
+  kafka_data:
+    driver: local

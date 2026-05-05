@@ -1,0 +1,110 @@
+# =============================================================================
+# APPLICATION CONFIGURATION — Kafka Learning Lab
+# =============================================================================
+
+server:
+  port: 8080
+
+spring:
+  application:
+    name: kafka-learning-lab
+
+  # ---------------------------------------------------------------------------
+  # KAFKA CONFIGURATION
+  # ---------------------------------------------------------------------------
+  kafka:
+
+    # Bootstrap servers: the initial contact point your app uses to find the cluster.
+    # We use port 9094 because that is the EXTERNAL listener exposed in docker-compose.
+    # (port 9092 is only reachable from inside Docker's network)
+    bootstrap-servers: localhost:9094
+
+    # --- PRODUCER -----------------------------------------------------------
+    # A producer SENDS messages to Kafka (the "sender" in a postal system).
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+      # acks=all: wait for ALL in-sync replicas to confirm before declaring success.
+      # Safest option; use acks=1 for lower latency in non-critical pipelines.
+      acks: all
+
+      retries: 3
+
+      # Batch size (bytes): Kafka bundles messages together for efficiency.
+      batch-size: 16384
+
+      properties:
+        # linger.ms=0: send immediately (low latency, ideal for learning/low throughput).
+        # Increase to 5–50 ms in production for better batch efficiency.
+        linger.ms: 0
+        # Do not embed Java type headers — consumers are configured with a default type.
+        spring.json.add.type.headers: false
+
+    # --- CONSUMER -----------------------------------------------------------
+    # A consumer READS messages from Kafka (the "recipient" picking up from a mailbox).
+    consumer:
+      # Group ID identifies which "team" this consumer belongs to.
+      # IMPORTANT: all consumers in the same group share the work (one partition per member).
+      # Different groups each receive ALL messages independently.
+      group-id: default-group
+
+      # earliest: start from the very first stored message when no offset exists.
+      # latest: start from NOW (skip historical messages).
+      auto-offset-reset: earliest
+
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+
+      # false: we commit offsets manually (ack.acknowledge()) for at-least-once safety.
+      enable-auto-commit: false
+
+      properties:
+        spring.json.trusted.packages: "com.kafkalab.model,java.util,java.lang"
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: com.kafkalab.model.Order
+
+    # --- LISTENER -----------------------------------------------------------
+    listener:
+      # MANUAL_IMMEDIATE: call ack.acknowledge() yourself to commit the offset.
+      # If processing fails and you don't call ack, the message is redelivered.
+      ack-mode: MANUAL_IMMEDIATE
+
+      # 3 concurrent threads — one per partition, for fully parallel processing.
+      concurrency: 3
+
+# =============================================================================
+# CUSTOM TOPIC NAMES
+# Centralizing names here prevents magic strings from scattering across the code.
+# =============================================================================
+kafka:
+  topics:
+    orders: orders
+    order-notifications: order-notifications
+    orders-dlt: orders.DLT       # Dead Letter Topic — failed messages land here
+  consumer-groups:
+    warehouse: warehouse-service
+    notification: notification-service
+
+# =============================================================================
+# ACTUATOR — Application health and metrics
+# =============================================================================
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+# =============================================================================
+# LOGGING
+# =============================================================================
+logging:
+  level:
+    com.kafkalab: DEBUG
+    org.springframework.kafka: INFO
+    org.apache.kafka: WARN      # Kafka's own logs are very verbose — suppress most
+  pattern:
+    console: "%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
